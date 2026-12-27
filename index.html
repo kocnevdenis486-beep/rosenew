@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Роза для тебя</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(circle at 50% 45%,#4a1424,#1c0a14 75%)}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Роза из символов. Нажмите, чтобы повторить"></canvas>
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+
+// текст приходит из ссылки (base64url)
+const raw = tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('t') || '';
+const heart = raw.startsWith('h_');
+function readText(){
+  const p = heart ? raw.slice(2) : raw;
+  try{
+    const bin = atob(p.replace(/-/g,'+').replace(/_/g,'/'));
+    return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)));
+  }catch(e){ return 'для тебя'; }
+}
+const word = [...(readText().trim() || 'для тебя').replace(/\s+/g,'•') + '•'];
+
+const c = document.getElementById('c'), x = c.getContext('2d');
+let cells = [], start = 0, frame = 0, cell = 7;
+
+// лепестки: [кол-во, расстояние от центра, радиус, поворот, светлый цвет, тёмный]
+const rings = [
+  [6,.56,.43,0,   '#ff9aa8','#a80f2c'],
+  [5,.40,.37,.5,  '#ffc4c9','#b51231'],
+  [5,.26,.29,.1,  '#ff8d9c','#920b26'],
+  [4,.15,.21,.8,  '#ffb0ba','#8a0922'],
+  [3,.07,.13,.3,  '#ff7185','#700519']
+];
+
+// рисуем обычную розу на скрытом холсте, потом превращаем в буквы
+function paintRose(g, S){
+  g.translate(S/2,S/2);
+  const R = S/2*.98;
+  for(const [n,d,r,rot,light,dark] of rings){
+    for(let i=0;i<n;i++){
+      g.save();
+      g.rotate(rot + i*2*Math.PI/n);
+      const cx = d*R, pr = r*R;
+      const gr = g.createRadialGradient(cx+pr*.75,0,0, cx,0,pr*1.2);
+      gr.addColorStop(0,light); gr.addColorStop(.55,'#d81f43'); gr.addColorStop(1,dark);
+      g.beginPath();
+      g.moveTo(cx-pr,0);
+      g.bezierCurveTo(cx-pr*.8,-pr*1.45, cx+pr*.9,-pr*1.25, cx+pr,-pr*.15);
+      g.quadraticCurveTo(cx+pr*.88,0, cx+pr,pr*.15);
+      g.bezierCurveTo(cx+pr*.9,pr*1.25, cx-pr*.8,pr*1.45, cx-pr,0);
+      g.fillStyle = gr; g.fill();
+      g.lineWidth = S*.014; g.strokeStyle = '#3a0512'; g.stroke();
+      g.restore();
+    }
+  }
+}
+
+function paintHeart(g, S){
+  const gr = g.createRadialGradient(S*.36,S*.34,0, S/2,S/2,S*.55);
+  gr.addColorStop(0,'#ffc4cc'); gr.addColorStop(.45,'#ff3b5f'); gr.addColorStop(1,'#a50d2d');
+  g.beginPath();
+  for(let t=0;t<6.29;t+=.05){
+    const hx = 16*Math.sin(t)**3;
+    const hy = 13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t);
+    g.lineTo(S/2+hx*S/34, S*.46-hy*S/34);
+  }
+  g.fillStyle = gr; g.fill();
+}
+
+function build(){
+  const dpr = Math.min(devicePixelRatio||1, 2);
+  const W = innerWidth, H = innerHeight;
+  c.width = W*dpr; c.height = H*dpr; x.setTransform(dpr,0,0,dpr,0,0);
+  const S = Math.floor(Math.min(W,H)*.96);
+  cell = Math.max(4, S/70);
+  const off = document.createElement('canvas'); off.width = off.height = S;
+  const g = off.getContext('2d', {willReadFrequently:true});
+  (heart ? paintHeart : paintRose)(g,S);
+  const px = g.getImageData(0,0,S,S).data;
+  cells = []; let k = 0;
+  for(let y=cell/2;y<S;y+=cell*1.15){
+    for(let i=cell/2;i<S;i+=cell*.82){
+      const o = ((y|0)*S + (i|0))*4;
+      if(px[o+3] < 120) continue;
+      const dist = Math.hypot(i-S/2, y-S/2)/(S/2);
+      cells.push({
+        x:(W-S)/2+i, y:(H-S)/2+y, ch:word[k++ % word.length],
+        color:`rgb(${px[o]},${px[o+1]},${px[o+2]})`,
+        delay:dist*2200 + Math.random()*400,
+        phase:Math.random()*6.28
+      });
+    }
+  }
+}
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function draw(now){
+  const t = calm ? 1e7 : now - start;
+  x.clearRect(0,0,innerWidth,innerHeight);
+  x.save();
+  if(heart && !calm){
+    const beat = 1 + .06*Math.max(0, Math.sin(now/160))*(now%1200<600 ? 1 : 0);
+    x.translate(innerWidth/2, innerHeight/2); x.scale(beat,beat); x.translate(-innerWidth/2, -innerHeight/2);
+  }
+  x.font = `bold ${cell*1.25}px monospace`;
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  for(const p of cells){
+    const a = Math.min(1,(t-p.delay)/600);
+    if(a<=0) continue;
+    x.globalAlpha = a*(calm?1:.88+.12*Math.sin(now/500+p.phase));
+    x.fillStyle = p.color;
+    x.fillText(p.ch, p.x, p.y);
+  }
+  x.globalAlpha = 1;
+  x.restore();
+  if(!calm) frame = requestAnimationFrame(draw);
+}
+function play(){
+  cancelAnimationFrame(frame);
+  start = performance.now();
+  frame = requestAnimationFrame(draw);
+}
+addEventListener('resize',()=>{build();play()});
+c.addEventListener('click',()=>{tg?.HapticFeedback?.impactOccurred('light');play()});
+build(); play();
+</script>
+</body>
+</html>
